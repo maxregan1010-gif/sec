@@ -2,7 +2,7 @@ const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789
 const TOKEN_START = 20;
 const SOLO_REWARD = 5;
 const ONLINE_WINDOW_SECONDS = 120;
-const CHALLENGE_LIFETIME_SECONDS = 20 * 60;
+const NO_EXPIRATION_SENTINEL = 0; // Legacy DB field only; challenges never expire.
 const MIN_GUESS_INTERVAL_MS = 350;
 
 function json(data, status = 200) {
@@ -147,9 +147,28 @@ async function handleStartChallenge(request, env, player) {
     if (!targetId || targetId === player.id) {
       return json({ error: "بازیکن هدف معتبر نیست." }, 400);
     }
+  }
+
+  // Resume the same unsolved challenge instead of replacing it. This keeps
+  // the secret available indefinitely, including after a page refresh.
+  const existing = await env.DB.prepare(
+    `SELECT id, mode, length
+     FROM challenges
+     WHERE player_id = ? AND mode = ? AND target_id IS ? AND solved = 0
+     ORDER BY created_at DESC
+     LIMIT 1`
+  ).bind(player.id, mode, targetId).first();
+  if (existing) {
+    return json({
+      challenge: { id: existing.id, mode: existing.mode, length: existing.length },
+      resumed: true
+    });
+  }
+
+  if (mode === "raid") {
     const now = Math.floor(Date.now() / 1000);
     const target = await env.DB.prepare(
-      "SELECT id, name, tokens FROM players WHERE id = ? AND last_seen >= ?"
+      "SELECT id, tokens FROM players WHERE id = ? AND last_seen >= ?"
     ).bind(targetId, now - ONLINE_WINDOW_SECONDS).first();
     if (!target) return json({ error: "این بازیکن دیگر آنلاین نیست." }, 404);
     if (target.tokens <= 1) return json({ error: "این بازیکن فقط یک توکن دارد و توکن قابل انتقالی ندارد." }, 409);
@@ -159,17 +178,15 @@ async function handleStartChallenge(request, env, player) {
   const now = Math.floor(Date.now() / 1000);
   const length = mode === "solo" ? 20 : 40;
   const secret = randomCode(length);
-  const expiresAt = now + CHALLENGE_LIFETIME_SECONDS;
 
-  await env.DB.batch([
-    env.DB.prepare("UPDATE challenges SET solved = 1 WHERE player_id = ? AND solved = 0").bind(player.id),
-    env.DB.prepare(
-      `INSERT INTO challenges (id, player_id, mode, target_id, secret, length, created_at, expires_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    ).bind(id, player.id, mode, targetId, secret, length, now, expiresAt)
-  ]);
+  // expires_at is retained only for compatibility with databases created by
+  // older versions. Zero is a sentinel and is never checked as an expiry.
+  await env.DB.prepare(
+    `INSERT INTO challenges (id, player_id, mode, target_id, secret, length, created_at, expires_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(id, player.id, mode, targetId, secret, length, now, NO_EXPIRATION_SENTINEL).run();
 
-  return json({ challenge: { id, mode, length, expiresAt } }, 201);
+  return json({ challenge: { id, mode, length }, resumed: false }, 201);
 }
 
 function buildMask(guess, secret) {
@@ -195,13 +212,11 @@ async function handleGuess(request, env, player) {
   }
 
   const challenge = await env.DB.prepare(
-    `SELECT id, mode, target_id, secret, length, attempts, last_attempt, expires_at, solved
+    `SELECT id, mode, target_id, secret, length, attempts, last_attempt, solved
      FROM challenges WHERE id = ? AND player_id = ?`
   ).bind(challengeId, player.id).first();
   if (!challenge) return json({ error: "چالش پیدا نشد. دستور start را دوباره اجرا کن." }, 404);
   if (challenge.solved) return json({ error: "این چالش قبلاً تمام شده است." }, 409);
-  const now = Math.floor(Date.now() / 1000);
-  if (challenge.expires_at < now) return json({ error: "زمان این چالش تمام شده است. start را دوباره وارد کن." }, 410);
   if (guess.length > challenge.length) {
     return json({ error: `حداکثر طول حدس ${challenge.length} کاراکتر است.` }, 400);
   }

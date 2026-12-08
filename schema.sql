@@ -21,7 +21,8 @@ CREATE TABLE IF NOT EXISTS challenges (
   attempts INTEGER NOT NULL DEFAULT 0,
   last_attempt INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
-  expires_at INTEGER NOT NULL,
+  -- Legacy compatibility only: zero means no expiry; the Worker never checks this field.
+  expires_at INTEGER NOT NULL DEFAULT 0,
   solved INTEGER NOT NULL DEFAULT 0 CHECK (solved IN (0, 1)),
   FOREIGN KEY (player_id) REFERENCES players(id) ON DELETE CASCADE,
   FOREIGN KEY (target_id) REFERENCES players(id) ON DELETE CASCADE
