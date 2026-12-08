@@ -202,8 +202,8 @@ async function handleGuess(request, env, player) {
   if (challenge.solved) return json({ error: "این چالش قبلاً تمام شده است." }, 409);
   const now = Math.floor(Date.now() / 1000);
   if (challenge.expires_at < now) return json({ error: "زمان این چالش تمام شده است. start را دوباره وارد کن." }, 410);
-  if (guess.length !== challenge.length) {
-    return json({ error: `رمز باید دقیقاً ${challenge.length} کاراکتر باشد.` }, 400);
+  if (guess.length > challenge.length) {
+    return json({ error: `حداکثر طول حدس ${challenge.length} کاراکتر است.` }, 400);
   }
 
   const nowMs = Date.now();
