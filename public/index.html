@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#081326">
+  <meta name="description" content="Cipher Arena؛ بازی رقابتی رمزگشایی و مدیریت توکن.">
+  <title>Cipher Arena | میدان رمز</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main id="desktop" class="desktop is-loading">
+    <header class="topbar">
+      <div class="brand-lockup">
+        <span class="brand-mark">C</span>
+        <div>
+          <div class="brand-name">CIPHER ARENA</div>
+          <div class="brand-subtitle">میدان رمزگشایی</div>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <span class="connection"><i></i> اتصال سرور</span>
+        <div class="token-pill"><span class="token-symbol">B</span><strong id="topTokens">—</strong><small>توکن</small></div>
+      </div>
+    </header>
+
+    <section class="desktop-area" aria-label="میزکار">
+      <div class="desktop-caption">
+        <span class="caption-dot"></span>
+        <span>DESKTOP</span>
+        <span class="caption-line"></span>
+        <span class="caption-muted">انتخاب کن و وارد شو</span>
+      </div>
+      <nav class="desktop-icons" aria-label="برنامه‌ها">
+        <button class="desktop-icon" data-open="cmd" type="button">
+          <span class="app-icon terminal-icon"><span>&gt;_</span></span>
+          <span class="icon-label">CMD</span>
+          <span class="icon-hint">رمزگشایی</span>
+        </button>
+        <button class="desktop-icon" data-open="leaderboard" type="button">
+          <span class="app-icon ranking-icon"><span>♜</span></span>
+          <span class="icon-label">LEADERBOARD</span>
+          <span class="icon-hint">رده‌بندی</span>
+        </button>
+        <button class="desktop-icon" data-open="server" type="button">
+          <span class="app-icon server-icon"><span class="server-glyph">▤</span></span>
+          <span class="icon-label">SERVER</span>
+          <span class="icon-hint">بازیکنان آنلاین</span>
+        </button>
+      </nav>
+      <div class="desktop-watermark" aria-hidden="true">
+        <div class="watermark-orbit orbit-one"></div>
+        <div class="watermark-orbit orbit-two"></div>
+        <div class="watermark-core">C<span>.</span></div>
+        <div class="watermark-text">BREAK THE CODE<br><small>PLAY FAIR · STAY IN GAME</small></div>
+      </div>
+      <div id="windowLayer" class="window-layer" aria-live="polite"></div>
+    </section>
+
+    <footer class="taskbar">
+      <div class="taskbar-start"><span class="start-mark">C</span><span>CIPHER</span></div>
+      <div class="taskbar-center" id="taskbarStatus">آماده</div>
+      <div class="taskbar-right"><span id="taskbarName">بازیکن</span><span class="taskbar-divider"></span><time id="clock">--:--</time></div>
+    </footer>
+
+    <div id="registrationOverlay" class="registration-overlay" hidden>
+      <section class="registration-dialog" role="dialog" aria-modal="true" aria-labelledby="registerTitle">
+        <div class="dialog-symbol">C</div>
+        <div class="dialog-kicker">PLAYER SETUP · 01</div>
+        <h1 id="registerTitle">به میدان رمز خوش آمدی</h1>
+        <p>برای ساخت پروفایل، یک نام انتخاب کن. این نام در جدول رتبه‌بندی نمایش داده می‌شود.</p>
+        <form id="registerForm" autocomplete="off">
+          <label for="playerName">نام بازیکن</label>
+          <input id="playerName" name="playerName" maxlength="18" minlength="2" required placeholder="مثلاً MaxPlayer" autocomplete="nickname">
+          <div class="input-note">۲ تا ۱۸ کاراکتر · حروف، عدد، فاصله و _</div>
+          <div id="registerError" class="form-error" role="alert"></div>
+          <button class="primary-button" type="submit"><span>OK</span><span>←</span></button>
+        </form>
+        <div class="dialog-footnote"><span class="tiny-lock">▣</span> نام و امتیاز در سرور بازی ذخیره می‌شوند.</div>
+      </section>
+    </div>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  </main>
+  <script src="/app.js" defer></script>
+</body>
+</html>

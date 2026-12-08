@@ -1,0 +1,16 @@
+{
+  "name": "cipher-arena",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:create": "wrangler d1 create cipher-arena-db",
+    "db:init:local": "wrangler d1 execute cipher-arena-db --local --file=./schema.sql",
+    "db:init:remote": "wrangler d1 execute cipher-arena-db --remote --file=./schema.sql"
+  },
+  "devDependencies": {
+    "wrangler": "^4.171.1"
+  }
+}
