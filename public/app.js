@@ -242,8 +242,8 @@
       win.challenge = data.challenge;
       input.maxLength = data.challenge.length;
       input.placeholder = `guess up to ${data.challenge.length} characters`;
-      $('#terminalMeta', win.element).textContent = `CODE: ${data.challenge.length} CHARACTERS  /  EXPIRES IN 20 MIN`;
-      addTerminalLine(`CHALLENGE STARTED · LENGTH ${data.challenge.length}`, 'info');
+      $('#terminalMeta', win.element).textContent = `CODE: ${data.challenge.length} CHARACTERS  /  NO TIME LIMIT`;
+      addTerminalLine(data.resumed ? `CHALLENGE RESTORED · LENGTH ${data.challenge.length}` : `CHALLENGE STARTED · LENGTH ${data.challenge.length}`, 'info');
       addTerminalLine(`ENTER GUESS · 1 TO ${data.challenge.length} CHARACTERS.`, 'dim');
     } catch (error) {
       addTerminalLine(error.message, 'bad');
@@ -292,7 +292,7 @@
       }
     } catch (error) {
       addTerminalLine(error.message, 'bad');
-      if (error.status === 410 || error.status === 404 || error.status === 409) {
+      if (error.status === 404 || error.status === 409) {
         win.challenge = null;
         input.placeholder = 'type start';
       }
