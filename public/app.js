@@ -241,10 +241,10 @@
       });
       win.challenge = data.challenge;
       input.maxLength = data.challenge.length;
-      input.placeholder = `${data.challenge.length} character code`;
+      input.placeholder = `guess up to ${data.challenge.length} characters`;
       $('#terminalMeta', win.element).textContent = `CODE: ${data.challenge.length} CHARACTERS  /  EXPIRES IN 20 MIN`;
       addTerminalLine(`CHALLENGE STARTED · LENGTH ${data.challenge.length}`, 'info');
-      addTerminalLine('ENTER CODE.', 'dim');
+      addTerminalLine(`ENTER GUESS · 1 TO ${data.challenge.length} CHARACTERS.`, 'dim');
     } catch (error) {
       addTerminalLine(error.message, 'bad');
       input.placeholder = 'type start';
@@ -262,8 +262,8 @@
       input.focus();
       return;
     }
-    if (guess.length !== win.challenge.length) {
-      addTerminalLine(`LENGTH ERROR · REQUIRED ${win.challenge.length}`, 'bad');
+    if (guess.length > win.challenge.length) {
+      addTerminalLine(`LENGTH ERROR · MAXIMUM ${win.challenge.length}`, 'bad');
       input.focus();
       return;
     }
