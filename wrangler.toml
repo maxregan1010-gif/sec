@@ -10,7 +10,7 @@ run_worker_first = ["/api/*"]
 [[d1_databases]]
 binding = "DB"
 database_name = "cipher-arena-db"
-database_id = "PASTE_YOUR_D1_DATABASE_ID_HERE"
+database_id = "54f25aa6-8d49-48c6-a52b-9a64337fac50"
 
 [observability]
 enabled = true
