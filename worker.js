@@ -254,26 +254,31 @@ async function handleWrongGuess(env, player, challenge, guess, nowMs) {
   });
 }
 
-async function rotateSharedChallenge(env, challenge) {
+function prepareSharedChallengeRotation(env, challenge) {
   const nextId = randomId();
   const nextLength = challengeLength(challenge.mode);
   const nextSecret = randomCode(nextLength);
   const createdAt = Math.floor(Date.now() / 1000);
-  return env.DB.prepare(
+  const statement = env.DB.prepare(
     `UPDATE shared_challenges
      SET id = ?, secret = ?, length = ?, attempts = 0, created_at = ?
      WHERE mode = ? AND id = ?`
   ).bind(nextId, nextSecret, nextLength, createdAt, challenge.mode, challenge.id);
+  return { nextId, statement };
 }
 
 async function handleSoloSolve(env, player, challenge, nowMs) {
   const createdAt = Math.floor(Date.now() / 1000);
+  const rotation = prepareSharedChallengeRotation(env, challenge);
   const results = await env.DB.batch([
-    rotateSharedChallenge(env, challenge),
+    rotation.statement,
     env.DB.prepare(
       `INSERT INTO shared_reward_events (challenge_id, player_id, amount, created_at)
-       SELECT ?, ?, ?, ? WHERE changes() = 1`
-    ).bind(challenge.id, player.id, SOLO_REWARD, createdAt),
+       SELECT ?, ?, ?, ?
+       WHERE EXISTS (
+         SELECT 1 FROM shared_challenges WHERE mode = 'solo' AND id = ?
+       )`
+    ).bind(challenge.id, player.id, SOLO_REWARD, createdAt, rotation.nextId),
     env.DB.prepare(
       `UPDATE players SET tokens = tokens + ?
        WHERE id = ? AND EXISTS (
@@ -304,14 +309,18 @@ async function handleRaidSolve(env, player, challenge, targetId) {
 
   const requestedAmount = 1 + randomInt(10);
   const createdAt = Math.floor(Date.now() / 1000);
+  const rotation = prepareSharedChallengeRotation(env, challenge);
   const results = await env.DB.batch([
-    rotateSharedChallenge(env, challenge),
+    rotation.statement,
     env.DB.prepare(
       `INSERT INTO shared_raid_events (challenge_id, attacker_id, target_id, amount, created_at)
        SELECT ?, ?, ?, MIN(?, tokens - 1), ?
        FROM players
-       WHERE id = ? AND tokens > 1 AND changes() = 1`
-    ).bind(challenge.id, player.id, targetId, requestedAmount, createdAt, targetId),
+       WHERE id = ? AND tokens > 1
+         AND EXISTS (
+           SELECT 1 FROM shared_challenges WHERE mode = 'raid' AND id = ?
+         )`
+    ).bind(challenge.id, player.id, targetId, requestedAmount, createdAt, targetId, rotation.nextId),
     env.DB.prepare(
       `UPDATE players
        SET tokens = tokens - (SELECT amount FROM shared_raid_events WHERE challenge_id = ?)
@@ -423,7 +432,13 @@ export default {
       try {
         return await routeApi(request, env);
       } catch (error) {
-        console.error("API error:", error);
+        console.error("API error details:", {
+          name: error?.name || "Error",
+          message: error?.message || String(error),
+          code: error?.code || null,
+          cause: error?.cause?.message || null,
+          stack: error?.stack || null
+        });
         return json({ error: "خطای سرور رخ داد. دوباره تلاش کن." }, 500);
       }
     }
