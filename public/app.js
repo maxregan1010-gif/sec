@@ -185,20 +185,21 @@
       type: 'terminal',
       className: 'terminal-window',
       bodyHTML: `
-        <div class="terminal-head"><span>SESSION / ${mode === 'raid' ? 'REMOTE PUZZLE' : 'LOCAL PUZZLE'}</span><span class="terminal-state"><i class="online-dot"></i> READY</span></div>
+        <div class="terminal-head"><span>SESSION / ${mode === 'raid' ? 'SHARED SERVER CODE' : 'SHARED CMD CODE'}</span><span class="terminal-state"><i class="online-dot"></i> READY</span></div>
         <div class="terminal-content" id="terminalContent"></div>
         <form class="terminal-form" id="terminalForm">
           <span class="terminal-prompt">${prompt}</span>
-          <input class="terminal-input" id="terminalInput" maxlength="40" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="type start" aria-label="دستور یا رمز">
+          <input class="terminal-input" id="terminalInput" maxlength="${mode === 'raid' ? 15 : 11}" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="type start" aria-label="دستور یا رمز">
           <button class="terminal-enter" type="submit">ENTER</button>
         </form>
-        <div class="terminal-meta" id="terminalMeta">${mode === 'raid' ? 'TARGET: ' + escapeHTML(target.name) + '  /  CODE: 40 CHARACTERS' : 'CODE: 20 CHARACTERS'}</div>`
+        <div class="terminal-meta" id="terminalMeta">${mode === 'raid' ? 'SHARED CODE: 8-15 CHARACTERS  /  TARGET: ' + escapeHTML(target.name) + '  /  NO TIME LIMIT' : 'SHARED CODE: 7-11 CHARACTERS  /  NO TIME LIMIT'}</div>`
     });
     win.mode = mode;
     win.target = target;
     win.challenge = null;
     win.busy = false;
     addTerminalLine('');
+    addTerminalLine('SHARED CODE: ALL PLAYERS USE THE SAME ACTIVE CODE.', 'dim');
     addTerminalLine('TYPE start TO BEGIN.', 'dim');
 
     const form = $('#terminalForm', win.element);
@@ -240,11 +241,13 @@
         body: JSON.stringify({ mode: win.mode, targetId: win.target?.id })
       });
       win.challenge = data.challenge;
-      input.maxLength = data.challenge.length;
-      input.placeholder = `guess up to ${data.challenge.length} characters`;
-      $('#terminalMeta', win.element).textContent = `CODE: ${data.challenge.length} CHARACTERS  /  NO TIME LIMIT`;
-      addTerminalLine(data.resumed ? `CHALLENGE RESTORED · LENGTH ${data.challenge.length}` : `CHALLENGE STARTED · LENGTH ${data.challenge.length}`, 'info');
-      addTerminalLine(`ENTER GUESS · 1 TO ${data.challenge.length} CHARACTERS.`, 'dim');
+      const maxGuessLength = win.mode === 'raid' ? 15 : 11;
+      input.maxLength = maxGuessLength;
+      input.placeholder = `guess 1-${maxGuessLength} characters`;
+      $('#terminalMeta', win.element).textContent = `SHARED CODE · LENGTH ${data.challenge.length}  /  NO TIME LIMIT`;
+      addTerminalLine(`SHARED CHALLENGE ACTIVE · LENGTH ${data.challenge.length}`, 'info');
+      addTerminalLine('ALL PLAYERS SHARE THIS CODE UNTIL ONE PLAYER SOLVES IT.', 'dim');
+      addTerminalLine(`ENTER GUESS · 1 TO ${maxGuessLength} CHARACTERS.`, 'dim');
     } catch (error) {
       addTerminalLine(error.message, 'bad');
       input.placeholder = 'type start';
@@ -262,8 +265,9 @@
       input.focus();
       return;
     }
-    if (guess.length > win.challenge.length) {
-      addTerminalLine(`LENGTH ERROR · MAXIMUM ${win.challenge.length}`, 'bad');
+    const maxGuessLength = win.mode === 'raid' ? 15 : 11;
+    if (guess.length > maxGuessLength) {
+      addTerminalLine(`LENGTH ERROR · MAXIMUM ${maxGuessLength}`, 'bad');
       input.focus();
       return;
     }
@@ -272,7 +276,7 @@
     try {
       const data = await api('/api/challenge/guess', {
         method: 'POST',
-        body: JSON.stringify({ challengeId: win.challenge.id, guess })
+        body: JSON.stringify({ challengeId: win.challenge.id, guess, ...(win.mode === 'raid' ? { targetId: win.target?.id } : {}) })
       });
       if (!data.solved) {
         addTerminalLine(`MATCH: ${data.matched}/${data.length}`, 'info');
@@ -283,7 +287,7 @@
         if (data.earned > 0) addTerminalLine(`TOKENS: ${data.tokens} B`, 'info');
         else addTerminalLine('NO TRANSFER AVAILABLE', 'dim');
         win.challenge = null;
-        input.maxLength = 40;
+        input.maxLength = win.mode === 'raid' ? 15 : 11;
         input.placeholder = 'type start';
         $('#terminalMeta', win.element).textContent = 'SESSION COMPLETE  /  TYPE start FOR A NEW CHALLENGE';
         await refreshMe();
@@ -294,6 +298,7 @@
       addTerminalLine(error.message, 'bad');
       if (error.status === 404 || error.status === 409) {
         win.challenge = null;
+        input.maxLength = win.mode === 'raid' ? 15 : 11;
         input.placeholder = 'type start';
       }
     } finally {
@@ -361,7 +366,7 @@
           <button class="refresh-button" id="refreshPlayers" type="button">↻ بروزرسانی</button>
         </div>
         <div class="player-list" id="playerList"><div class="empty-state">در حال جست‌وجوی بازیکنان...</div></div>
-        <div class="panel-note">رمز دارای ۴۰ کاراکتر.در صورت موفقیت، تعدادی از توکن‌های بازیکن به توکن های تو منتقل می‌شود</div>`
+        <div class="panel-note">رمز بخش SERVER برای همه بازیکنان مشترک است و طول آن بین ۸ تا ۱۵ کاراکتر انتخاب می‌شود. با حل موفق، رمز مشترک برای همه تغییر می‌کند و تعدادی از توکن‌های بازیکن انتخاب‌شده به تو منتقل می‌شود.</div>`
     });
     $('#refreshPlayers', win.element).addEventListener('click', () => loadPlayers(win.body));
     await loadPlayers(win.body);
