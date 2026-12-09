@@ -2,7 +2,6 @@ const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789
 const TOKEN_START = 20;
 const SOLO_REWARD = 5;
 const ONLINE_WINDOW_SECONDS = 120;
-const NO_EXPIRATION_SENTINEL = 0; // Legacy DB field only; challenges never expire.
 const MIN_GUESS_INTERVAL_MS = 350;
 
 function json(data, status = 200) {
@@ -20,6 +19,16 @@ function randomId() {
   return crypto.randomUUID();
 }
 
+function randomInt(maxExclusive) {
+  const range = 0x100000000;
+  const ceiling = Math.floor(range / maxExclusive) * maxExclusive;
+  const value = new Uint32Array(1);
+  do {
+    crypto.getRandomValues(value);
+  } while (value[0] >= ceiling);
+  return value[0] % maxExclusive;
+}
+
 function randomCode(length) {
   let result = "";
   const ceiling = 256 - (256 % ALPHABET.length);
@@ -33,6 +42,10 @@ function randomCode(length) {
     }
   }
   return result;
+}
+
+function challengeLength(mode) {
+  return mode === "solo" ? 7 + randomInt(5) : 8 + randomInt(8);
 }
 
 async function sha256(value) {
@@ -90,7 +103,7 @@ async function handleRegister(request, env) {
       `INSERT INTO players (id, name, name_key, auth_hash, tokens, created_at, last_seen)
        VALUES (?, ?, ?, ?, ?, ?, ?)`
     ).bind(id, name, nameKey, authHash, TOKEN_START, now, now).run();
-  } catch (error) {
+  } catch {
     const existing = await env.DB.prepare(
       "SELECT id FROM players WHERE name_key = ? OR auth_hash = ?"
     ).bind(nameKey, authHash).first();
@@ -111,7 +124,7 @@ async function handleMe(request, env) {
   return json({ player: { ...player, last_seen: now } });
 }
 
-async function handleHeartbeat(request, env, player) {
+async function handleHeartbeat(env, player) {
   const now = Math.floor(Date.now() / 1000);
   await env.DB.prepare("UPDATE players SET last_seen = ? WHERE id = ?").bind(now, player.id).run();
   return json({ ok: true, now });
@@ -136,57 +149,57 @@ async function handlePlayers(env, currentPlayerId) {
   return json({ players: result.results || [] });
 }
 
+async function getOrCreateSharedChallenge(env, mode) {
+  const existing = await env.DB.prepare(
+    "SELECT id, mode, length FROM shared_challenges WHERE mode = ?"
+  ).bind(mode).first();
+  if (existing) return { challenge: existing, created: false };
+
+  const id = randomId();
+  const length = challengeLength(mode);
+  const secret = randomCode(length);
+  const createdAt = Math.floor(Date.now() / 1000);
+  const inserted = await env.DB.prepare(
+    `INSERT OR IGNORE INTO shared_challenges
+       (mode, id, secret, length, attempts, created_at)
+     VALUES (?, ?, ?, ?, 0, ?)`
+  ).bind(mode, id, secret, length, createdAt).run();
+
+  // A concurrent first request may have inserted the row. Always re-read the
+  // canonical row so every player receives exactly the same challenge ID.
+  const challenge = await env.DB.prepare(
+    "SELECT id, mode, length FROM shared_challenges WHERE mode = ?"
+  ).bind(mode).first();
+  if (!challenge) throw new Error("Unable to initialize shared challenge");
+  return { challenge, created: inserted?.meta?.changes === 1 };
+}
+
 async function handleStartChallenge(request, env, player) {
   const body = await readJson(request);
   const mode = body?.mode === "raid" ? "raid" : body?.mode === "solo" ? "solo" : null;
   if (!mode) return json({ error: "نوع چالش نامعتبر است." }, 400);
 
-  let targetId = null;
   if (mode === "raid") {
-    targetId = typeof body?.targetId === "string" ? body.targetId : null;
+    const targetId = typeof body?.targetId === "string" ? body.targetId : "";
     if (!targetId || targetId === player.id) {
       return json({ error: "بازیکن هدف معتبر نیست." }, 400);
     }
-  }
-
-  // Resume the same unsolved challenge instead of replacing it. This keeps
-  // the secret available indefinitely, including after a page refresh.
-  const existing = await env.DB.prepare(
-    `SELECT id, mode, length
-     FROM challenges
-     WHERE player_id = ? AND mode = ? AND target_id IS ? AND solved = 0
-     ORDER BY created_at DESC
-     LIMIT 1`
-  ).bind(player.id, mode, targetId).first();
-  if (existing) {
-    return json({
-      challenge: { id: existing.id, mode: existing.mode, length: existing.length },
-      resumed: true
-    });
-  }
-
-  if (mode === "raid") {
     const now = Math.floor(Date.now() / 1000);
     const target = await env.DB.prepare(
       "SELECT id, tokens FROM players WHERE id = ? AND last_seen >= ?"
     ).bind(targetId, now - ONLINE_WINDOW_SECONDS).first();
     if (!target) return json({ error: "این بازیکن دیگر آنلاین نیست." }, 404);
-    if (target.tokens <= 1) return json({ error: "این بازیکن فقط یک توکن دارد و توکن قابل انتقالی ندارد." }, 409);
+    if (target.tokens <= 1) {
+      return json({ error: "این بازیکن فقط یک توکن دارد و توکن قابل انتقالی ندارد." }, 409);
+    }
   }
 
-  const id = randomId();
-  const now = Math.floor(Date.now() / 1000);
-  const length = mode === "solo" ? 20 : 40;
-  const secret = randomCode(length);
-
-  // expires_at is retained only for compatibility with databases created by
-  // older versions. Zero is a sentinel and is never checked as an expiry.
-  await env.DB.prepare(
-    `INSERT INTO challenges (id, player_id, mode, target_id, secret, length, created_at, expires_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-  ).bind(id, player.id, mode, targetId, secret, length, now, NO_EXPIRATION_SENTINEL).run();
-
-  return json({ challenge: { id, mode, length }, resumed: false }, 201);
+  const { challenge, created } = await getOrCreateSharedChallenge(env, mode);
+  return json({
+    challenge,
+    shared: true,
+    resumed: !created
+  }, created ? 201 : 200);
 }
 
 function buildMask(guess, secret) {
@@ -203,107 +216,174 @@ function buildMask(guess, secret) {
   return { matched, mask };
 }
 
+async function checkGuessRate(env, playerId, mode) {
+  const nowMs = Date.now();
+  const previous = await env.DB.prepare(
+    "SELECT last_attempt_ms FROM player_guess_limits WHERE player_id = ? AND mode = ?"
+  ).bind(playerId, mode).first();
+  if (previous && nowMs - previous.last_attempt_ms < MIN_GUESS_INTERVAL_MS) {
+    return { allowed: false, nowMs };
+  }
+  await env.DB.prepare(
+    `INSERT INTO player_guess_limits (player_id, mode, last_attempt_ms)
+     VALUES (?, ?, ?)
+     ON CONFLICT(player_id, mode) DO UPDATE SET last_attempt_ms = excluded.last_attempt_ms`
+  ).bind(playerId, mode, nowMs).run();
+  return { allowed: true, nowMs };
+}
+
+async function handleWrongGuess(env, player, challenge, guess, nowMs) {
+  const updated = await env.DB.prepare(
+    "UPDATE shared_challenges SET attempts = attempts + 1 WHERE mode = ? AND id = ?"
+  ).bind(challenge.mode, challenge.id).run();
+  if (updated?.meta?.changes !== 1) {
+    return json({ error: "رمز مشترک توسط بازیکن دیگری حل شد و تغییر کرد. دستور start را دوباره وارد کن." }, 409);
+  }
+  const current = await env.DB.prepare(
+    "SELECT attempts FROM shared_challenges WHERE mode = ? AND id = ?"
+  ).bind(challenge.mode, challenge.id).first();
+  const { matched, mask } = buildMask(guess, challenge.secret);
+  return json({
+    solved: false,
+    shared: true,
+    matched,
+    length: challenge.length,
+    mask,
+    attempts: current?.attempts ?? (challenge.attempts + 1),
+    message: "رمز درست نیست. جایگاه‌های درست در MASK نمایش داده شده‌اند."
+  });
+}
+
+async function rotateSharedChallenge(env, challenge) {
+  const nextId = randomId();
+  const nextLength = challengeLength(challenge.mode);
+  const nextSecret = randomCode(nextLength);
+  const createdAt = Math.floor(Date.now() / 1000);
+  return env.DB.prepare(
+    `UPDATE shared_challenges
+     SET id = ?, secret = ?, length = ?, attempts = 0, created_at = ?
+     WHERE mode = ? AND id = ?`
+  ).bind(nextId, nextSecret, nextLength, createdAt, challenge.mode, challenge.id);
+}
+
+async function handleSoloSolve(env, player, challenge, nowMs) {
+  const createdAt = Math.floor(Date.now() / 1000);
+  const results = await env.DB.batch([
+    rotateSharedChallenge(env, challenge),
+    env.DB.prepare(
+      `INSERT INTO shared_reward_events (challenge_id, player_id, amount, created_at)
+       SELECT ?, ?, ?, ? WHERE changes() = 1`
+    ).bind(challenge.id, player.id, SOLO_REWARD, createdAt),
+    env.DB.prepare(
+      `UPDATE players SET tokens = tokens + ?
+       WHERE id = ? AND EXISTS (
+         SELECT 1 FROM shared_reward_events WHERE challenge_id = ? AND player_id = ?
+       )`
+    ).bind(SOLO_REWARD, player.id, challenge.id, player.id)
+  ]);
+
+  if (!results?.[0]?.meta || results[0].meta.changes !== 1 || results?.[1]?.meta?.changes !== 1) {
+    return json({ error: "این رمز مشترک را بازیکن دیگری زودتر حل کرد. دستور start را برای رمز جدید وارد کن." }, 409);
+  }
+
+  const updated = await env.DB.prepare("SELECT tokens FROM players WHERE id = ?").bind(player.id).first();
+  return json({
+    solved: true,
+    shared: true,
+    mode: "solo",
+    earned: SOLO_REWARD,
+    tokens: updated?.tokens ?? player.tokens,
+    message: `ACCESS GRANTED — +${SOLO_REWARD} B · SHARED CODE ROTATED`
+  });
+}
+
+async function handleRaidSolve(env, player, challenge, targetId) {
+  if (!targetId || targetId === player.id) {
+    return json({ error: "بازیکن هدف معتبر نیست. این بار یک بازیکن دیگر را انتخاب کن." }, 400);
+  }
+
+  const requestedAmount = 1 + randomInt(10);
+  const createdAt = Math.floor(Date.now() / 1000);
+  const results = await env.DB.batch([
+    rotateSharedChallenge(env, challenge),
+    env.DB.prepare(
+      `INSERT INTO shared_raid_events (challenge_id, attacker_id, target_id, amount, created_at)
+       SELECT ?, ?, ?, MIN(?, tokens - 1), ?
+       FROM players
+       WHERE id = ? AND tokens > 1 AND changes() = 1`
+    ).bind(challenge.id, player.id, targetId, requestedAmount, createdAt, targetId),
+    env.DB.prepare(
+      `UPDATE players
+       SET tokens = tokens - (SELECT amount FROM shared_raid_events WHERE challenge_id = ?)
+       WHERE id = ? AND EXISTS (SELECT 1 FROM shared_raid_events WHERE challenge_id = ?)`
+    ).bind(challenge.id, targetId, challenge.id),
+    env.DB.prepare(
+      `UPDATE players
+       SET tokens = tokens + (SELECT amount FROM shared_raid_events WHERE challenge_id = ?)
+       WHERE id = ? AND EXISTS (SELECT 1 FROM shared_raid_events WHERE challenge_id = ?)`
+    ).bind(challenge.id, player.id, challenge.id)
+  ]);
+
+  if (!results?.[0]?.meta || results[0].meta.changes !== 1) {
+    return json({ error: "این رمز مشترک را بازیکن دیگری زودتر حل کرد. دستور start را برای رمز جدید وارد کن." }, 409);
+  }
+
+  const transfer = await env.DB.prepare(
+    "SELECT amount FROM shared_raid_events WHERE challenge_id = ?"
+  ).bind(challenge.id).first();
+  const updated = await env.DB.prepare("SELECT tokens FROM players WHERE id = ?").bind(player.id).first();
+  const target = await env.DB.prepare("SELECT tokens FROM players WHERE id = ?").bind(targetId).first();
+  const amount = transfer?.amount ?? 0;
+
+  return json({
+    solved: true,
+    shared: true,
+    mode: "raid",
+    earned: amount,
+    tokens: updated?.tokens ?? player.tokens,
+    targetTokens: target?.tokens ?? null,
+    message: amount > 0
+      ? `ACCESS GRANTED — TRANSFER +${amount} B · SHARED CODE ROTATED`
+      : "ACCESS GRANTED — NO TRANSFER AVAILABLE · SHARED CODE ROTATED"
+  });
+}
+
 async function handleGuess(request, env, player) {
   const body = await readJson(request);
   const challengeId = typeof body?.challengeId === "string" ? body.challengeId : "";
   const guess = typeof body?.guess === "string" ? body.guess : "";
+  const targetId = typeof body?.targetId === "string" ? body.targetId : "";
   if (!challengeId || !/^[A-Za-z0-9]+$/.test(guess)) {
     return json({ error: "فقط حروف انگلیسی و اعداد مجاز هستند." }, 400);
   }
 
   const challenge = await env.DB.prepare(
-    `SELECT id, mode, target_id, secret, length, attempts, last_attempt, solved
-     FROM challenges WHERE id = ? AND player_id = ?`
-  ).bind(challengeId, player.id).first();
-  if (!challenge) return json({ error: "چالش پیدا نشد. دستور start را دوباره اجرا کن." }, 404);
-  if (challenge.solved) return json({ error: "این چالش قبلاً تمام شده است." }, 409);
-  if (guess.length > challenge.length) {
-    return json({ error: `حداکثر طول حدس ${challenge.length} کاراکتر است.` }, 400);
+    `SELECT id, mode, secret, length, attempts
+     FROM shared_challenges WHERE id = ?`
+  ).bind(challengeId).first();
+  if (!challenge) {
+    return json({ error: "رمز مشترک دیگر فعال نیست. دستور start را برای دریافت رمز فعلی وارد کن." }, 409);
   }
 
-  const nowMs = Date.now();
-  if (challenge.last_attempt && nowMs - challenge.last_attempt < MIN_GUESS_INTERVAL_MS) {
-    return json({ error: "کمی آهسته‌تر؛ دوباره تلاش کن." }, 429);
+  const maxGuessLength = challenge.mode === "solo" ? 11 : 15;
+  if (guess.length > maxGuessLength) {
+    return json({ error: `حداکثر طول حدس ${maxGuessLength} کاراکتر است.` }, 400);
   }
+  if (challenge.mode === "raid" && (!targetId || targetId === player.id)) {
+    return json({ error: "بازیکن هدف معتبر نیست." }, 400);
+  }
+
+  const rate = await checkGuessRate(env, player.id, challenge.mode);
+  if (!rate.allowed) return json({ error: "کمی آهسته‌تر؛ دوباره تلاش کن." }, 429);
 
   if (guess !== challenge.secret) {
-    const { matched, mask } = buildMask(guess, challenge.secret);
-    await env.DB.prepare(
-      "UPDATE challenges SET attempts = attempts + 1, last_attempt = ? WHERE id = ? AND solved = 0"
-    ).bind(nowMs, challenge.id).run();
-    return json({
-      solved: false,
-      matched,
-      length: challenge.length,
-      mask,
-      attempts: challenge.attempts + 1,
-      message: "رمز درست نیست. جایگاه‌های درست در MASK نمایش داده شده‌اند."
-    });
+    return handleWrongGuess(env, player, challenge, guess, rate.nowMs);
   }
 
-  const createdAt = Math.floor(Date.now() / 1000);
   if (challenge.mode === "solo") {
-    const results = await env.DB.batch([
-      env.DB.prepare(
-        "UPDATE challenges SET solved = 1, attempts = attempts + 1, last_attempt = ? WHERE id = ? AND player_id = ? AND solved = 0"
-      ).bind(nowMs, challenge.id, player.id),
-      env.DB.prepare(
-        `INSERT INTO reward_events (challenge_id, player_id, amount, created_at)
-         SELECT ?, ?, ?, ? WHERE changes() = 1`
-      ).bind(challenge.id, player.id, SOLO_REWARD, createdAt),
-      env.DB.prepare(
-        "UPDATE players SET tokens = tokens + ? WHERE id = ? AND changes() = 1"
-      ).bind(SOLO_REWARD, player.id)
-    ]);
-    if (!results?.[0]?.meta || results[0].meta.changes !== 1 || results?.[1]?.meta?.changes !== 1) {
-      return json({ error: "این چالش دیگر فعال نیست. start را دوباره وارد کن." }, 409);
-    }
-    const updated = await env.DB.prepare("SELECT tokens FROM players WHERE id = ?").bind(player.id).first();
-    return json({ solved: true, mode: "solo", earned: SOLO_REWARD, tokens: updated?.tokens ?? player.tokens, message: `ACCESS GRANTED — +${SOLO_REWARD} B` });
+    return handleSoloSolve(env, player, challenge, rate.nowMs);
   }
-
-  const requestedAmount = 1 + (crypto.getRandomValues(new Uint32Array(1))[0] % 10);
-  const results = await env.DB.batch([
-    env.DB.prepare(
-      "UPDATE challenges SET solved = 1, attempts = attempts + 1, last_attempt = ? WHERE id = ? AND player_id = ? AND solved = 0"
-    ).bind(nowMs, challenge.id, player.id),
-    env.DB.prepare(
-      `INSERT INTO raid_events (challenge_id, attacker_id, target_id, amount, created_at)
-       SELECT ?, ?, ?, MIN(?, tokens - 1), ?
-       FROM players
-       WHERE id = ? AND tokens > 1 AND changes() = 1`
-    ).bind(challenge.id, player.id, challenge.target_id, requestedAmount, createdAt, challenge.target_id),
-    env.DB.prepare(
-      `UPDATE players
-       SET tokens = tokens - (SELECT amount FROM raid_events WHERE challenge_id = ?)
-       WHERE id = ? AND EXISTS (SELECT 1 FROM raid_events WHERE challenge_id = ?)`
-    ).bind(challenge.id, challenge.target_id, challenge.id),
-    env.DB.prepare(
-      `UPDATE players
-       SET tokens = tokens + (SELECT amount FROM raid_events WHERE challenge_id = ?)
-       WHERE id = ? AND EXISTS (SELECT 1 FROM raid_events WHERE challenge_id = ?)`
-    ).bind(challenge.id, player.id, challenge.id)
-  ]);
-
-  if (!results?.[0]?.meta || results[0].meta.changes !== 1) {
-    return json({ error: "این چالش دیگر فعال نیست. start را دوباره وارد کن." }, 409);
-  }
-  const transfer = await env.DB.prepare(
-    "SELECT amount FROM raid_events WHERE challenge_id = ?"
-  ).bind(challenge.id).first();
-  if (!transfer) {
-    return json({ solved: true, mode: "raid", earned: 0, tokens: player.tokens, message: "رمز باز شد، اما بازیکن هدف توکن قابل انتقالی نداشت." });
-  }
-  const updated = await env.DB.prepare("SELECT tokens FROM players WHERE id = ?").bind(player.id).first();
-  const target = await env.DB.prepare("SELECT tokens FROM players WHERE id = ?").bind(challenge.target_id).first();
-  return json({
-    solved: true,
-    mode: "raid",
-    earned: transfer.amount,
-    tokens: updated?.tokens ?? player.tokens,
-    targetTokens: target?.tokens ?? null,
-    message: `ACCESS GRANTED — TRANSFER +${transfer.amount} B`
-  });
+  return handleRaidSolve(env, player, challenge, targetId);
 }
 
 async function routeApi(request, env) {
@@ -312,14 +392,13 @@ async function routeApi(request, env) {
   const method = request.method.toUpperCase();
 
   if (path === "/api/register" && method === "POST") return handleRegister(request, env);
-
   if (path === "/api/leaderboard" && method === "GET") return handleLeaderboard(env);
 
   const player = await requirePlayer(request, env);
   if (!player) return json({ error: "برای ادامه، نامت را ثبت کن." }, 401);
 
   if (path === "/api/me" && method === "GET") return handleMe(request, env);
-  if (path === "/api/heartbeat" && method === "POST") return handleHeartbeat(request, env, player);
+  if (path === "/api/heartbeat" && method === "POST") return handleHeartbeat(env, player);
   if (path === "/api/players" && method === "GET") return handlePlayers(env, player.id);
   if (path === "/api/challenge/start" && method === "POST") return handleStartChallenge(request, env, player);
   if (path === "/api/challenge/guess" && method === "POST") return handleGuess(request, env, player);
@@ -344,6 +423,7 @@ export default {
       try {
         return await routeApi(request, env);
       } catch (error) {
+        console.error("API error:", error);
         return json({ error: "خطای سرور رخ داد. دوباره تلاش کن." }, 500);
       }
     }
