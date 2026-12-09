@@ -361,7 +361,7 @@
           <button class="refresh-button" id="refreshPlayers" type="button">↻ بروزرسانی</button>
         </div>
         <div class="player-list" id="playerList"><div class="empty-state">در حال جست‌وجوی بازیکنان...</div></div>
-        <div class="panel-note">این بخش یک چالش داخل بازی است. رمز ۴۰ کاراکتری، رمز ورود یا اطلاعات واقعی هیچ‌کس نیست. در صورت موفقیت، تعداد تصادفی از توکن‌های بازی منتقل می‌شود و موجودی بازیکن هدف حداقل ۱ B باقی می‌ماند.</div>`
+        <div class="panel-note">رمز دارای ۴۰ کاراکتر.در صورت موفقیت، تعدادی از توکن‌های بازیکن به توکن های تو منتقل می‌شود</div>`
     });
     $('#refreshPlayers', win.element).addEventListener('click', () => loadPlayers(win.body));
     await loadPlayers(win.body);
