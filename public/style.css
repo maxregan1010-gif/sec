@@ -29,14 +29,7 @@ button { color: inherit; }
   overflow: hidden;
   position: relative;
   background:
-    radial-gradient(ellipse at 72% 42%, rgba(22, 94, 133, .26), transparent 38%),
-    radial-gradient(ellipse at 18% 84%, rgba(45, 63, 130, .2), transparent 36%),
-    linear-gradient(135deg, #071225 0%, #0a1a31 53%, #0a1930 100%);
-}
-.desktop::before {
-  content: ""; position: absolute; inset: 0; pointer-events: none; opacity: .24;
-  background-image: radial-gradient(rgba(150, 194, 232, .35) .7px, transparent .7px);
-  background-size: 22px 22px; mask-image: linear-gradient(110deg, #000, transparent 78%);
+   rgba(4, 17, 36, 0.932);
 }
 .topbar, .taskbar { z-index: 4; position: relative; display: flex; align-items: center; justify-content: space-between; }
 .topbar {
@@ -47,7 +40,7 @@ button { color: inherit; }
 .brand-lockup { gap: 12px; }
 .brand-mark, .start-mark {
   display: grid; place-items: center; background: linear-gradient(145deg, #67eff0, #4780ff);
-  color: #061526; font: 800 20px Inter, sans-serif; border-radius: 10px; box-shadow: 0 0 24px rgba(77, 206, 235, .25);
+  color: #061526; font: 800 20px Inter, sans-serif; border-radius: 10px;
 }
 .brand-mark { width: 40px; height: 40px; }
 .brand-name { font: 800 13px Inter, sans-serif; letter-spacing: 2px; direction: ltr; text-align: right; }

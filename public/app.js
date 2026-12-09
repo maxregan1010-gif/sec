@@ -373,7 +373,7 @@
     try {
       const data = await api('/api/players');
       if (!data.players.length) {
-        holder.innerHTML = '<div class="empty-state">فعلاً بازیکن دیگری آنلاین نیست.<small>برای آزمایش، بازی را در یک مرورگر یا دستگاه دیگر نیز باز کن.</small></div>';
+        holder.innerHTML = '<div class="empty-state">فعلاً بازیکن دیگری آنلاین نیست.</div>';
         return;
       }
       const fragment = document.createDocumentFragment();
